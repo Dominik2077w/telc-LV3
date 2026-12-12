@@ -932,6 +932,10 @@ function renderParagraphPanel(question) {
   els.paragraphPanel.classList.remove("baustein-panel");
 
   if (question.bausteinStudy) {
+    if (question.sectionMode === "baustein-choice") {
+      els.paragraphPanel.classList.add("hidden");
+      return;
+    }
     els.paragraphPanel.classList.remove("hidden");
     const translation = document.createElement("p");
     translation.className = "baustein-card-chinese";
