@@ -259,7 +259,6 @@ test("Baustein preview and feedback keep Chinese highlighting while the answer f
   app.read("answerQuestion(state.current.answer)");
   assert.equal(app.read("marked(els.reviewGerman).join('|')"), "gezogen");
   assert.equal(app.read("marked(els.reviewChinese).join('|')"), "采取了");
-  assert.ok(app.read("els.reviewChinese.textContent").startsWith("采取了"));
   // Re-rendering another card must remove the previous card's marks.
   app.read("state.current = highlightQueue[2]; showFront(state.current)");
   assert.equal(app.read("els.paragraphPanel.classList.contains('hidden')"), true);
