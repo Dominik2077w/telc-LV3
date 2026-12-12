@@ -215,7 +215,7 @@ test("Baustein mistake loop reinserts the full preview and excludes it from prog
   assert.equal(app.read("els.progressText.textContent"), "0/1");
 });
 
-test("Baustein choice shows the gap and Chinese, then fills the sentence and records a wrong selection", () => {
+test("Baustein choice shows the German gap and options without Chinese, then records a wrong selection", () => {
   const app = loadApp();
   app.context.exampleSections = [{
     teil: 1, title: "Test", mode: "corpus-card", article: "Er [1]____. Danach geht er.",
@@ -226,8 +226,8 @@ test("Baustein choice shows the gap and Chinese, then fills the sentence and rec
     showFront(state.current);
   `);
   assert.equal(app.read("els.germanQuestion.textContent"), "Er [1]____.");
-  assert.equal(app.read("els.paragraphPanel.classList.contains('hidden')"), false);
-  assert.equal(app.read("els.paragraphPanel.children[0].textContent"), "他读书。");
+  assert.equal(app.read("els.paragraphPanel.classList.contains('hidden')"), true);
+  assert.equal(app.read("els.paragraphPanel.children.length"), 0);
   assert.equal(app.read("els.answerGrid.children.length"), 4);
   // This fixture deliberately substitutes a non-corpus sentence; grammar is
   // checked with real source gaps in the feedback integration test below.
@@ -240,7 +240,7 @@ test("Baustein choice shows the gap and Chinese, then fills the sentence and rec
   assert.equal(app.read("state.mistakes[0].reviewGerman"), "Er liest.");
 });
 
-test("Baustein preview and both card faces highlight the same Chinese phrase and current German answer", () => {
+test("Baustein preview and feedback keep Chinese highlighting while the answer face hides Chinese", () => {
   const app = loadApp();
   const corpus = { window: {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "data", "baustein_questions.js"), "utf8"), corpus);
@@ -254,15 +254,16 @@ test("Baustein preview and both card faces highlight the same Chinese phrase and
   assert.equal(app.read("marked(els.sortList.children[0].children[0]).join('|')"), "gezogen|采取了");
   app.read("state.current = highlightQueue[1]; showFront(state.current)");
   assert.equal(app.read("marked(els.germanQuestion).join('|')"), "[1]____");
-  assert.equal(app.read("marked(els.paragraphPanel).join('|')"), "采取了");
-  const frontChinese = app.read("els.paragraphPanel.textContent");
+  assert.equal(app.read("els.paragraphPanel.classList.contains('hidden')"), true);
+  assert.equal(app.read("marked(els.paragraphPanel).join('|')"), "");
   app.read("answerQuestion(state.current.answer)");
   assert.equal(app.read("marked(els.reviewGerman).join('|')"), "gezogen");
   assert.equal(app.read("marked(els.reviewChinese).join('|')"), "采取了");
-  assert.ok(app.read("els.reviewChinese.textContent").startsWith(frontChinese));
+  assert.ok(app.read("els.reviewChinese.textContent").startsWith("采取了"));
   // Re-rendering another card must remove the previous card's marks.
   app.read("state.current = highlightQueue[2]; showFront(state.current)");
-  assert.equal(app.read("marked(els.paragraphPanel).join('|')"), "列入教学安排");
+  assert.equal(app.read("els.paragraphPanel.classList.contains('hidden')"), true);
+  assert.equal(app.read("marked(els.paragraphPanel).join('|')"), "");
   app.read("answerQuestion(state.current.answer)");
   assert.equal(app.read("marked(els.reviewGerman).join('|')"), "vorgesehen");
   assert.equal(app.read("marked(els.reviewChinese).join('|')"), "列入教学安排");
