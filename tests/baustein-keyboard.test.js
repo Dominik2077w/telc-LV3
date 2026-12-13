@@ -162,18 +162,23 @@ test("existing arrow shortcuts still work and Baustein number keys stay scoped t
   assert.equal(app.read("els.nextButton.parentElement.children[0] === els.missButton"), true);
 });
 
-test("Baustein article mode uses the 4/5/1/2 keypad layout", () => {
+test("Baustein article shortcuts choose an option only while the right drawer is open", () => {
   const app = loadApp();
   app.read(`
     state.current.sectionMode = "baustein-article";
-    getCurrentBausteinRow = () => ({
-      classList: { contains: () => false },
-      querySelectorAll: () => ["a", "b", "c", "d"],
-    });
-    selectBausteinOption = (row, option) => { globalThis.selected = option; };
+    globalThis.drawerOpen = false;
+    const options = ["a", "b", "c", "d"].map(label => ({ click: () => { globalThis.selected = label; } }));
+    els.paragraphPanel.querySelector = selector => selector === ".baustein-drawer[open]" && drawerOpen
+      ? { querySelectorAll: () => options } : null;
   `);
+  assert.equal(app.press("1"), false);
+  assert.equal(app.press("Enter"), false);
+  app.read("drawerOpen = true");
   assert.equal(app.press("1"), true);
   assert.equal(app.context.selected, "c");
+  assert.equal(app.press("D"), true);
+  assert.equal(app.context.selected, "d");
+  assert.equal(app.press("Escape"), false);
 });
 
 test("Baustein preview starts on 1 or Enter without counting as an answered card", () => {
@@ -189,7 +194,7 @@ test("Baustein preview starts on 1 or Enter without counting as an answered card
   }
 });
 
-test("Baustein mistake loop reinserts the full preview and excludes it from progress", () => {
+test("Baustein starts with article batches and retries the full missed article after its preview", () => {
   const app = loadApp();
   app.context.testSections = [{
     teil: 1, title: "Test", mode: "corpus-card", article: "Er [1]____. Sie [2]____.",
@@ -200,10 +205,12 @@ test("Baustein mistake loop reinserts the full preview and excludes it from prog
   }];
   app.read(`
     data = normalizeSections("baustein", testSections);
-    state.sessionSource = BausteinStudy.buildRoundQueue(data);
-    state.mistakes = [data[0].questions[1]];
-    state.round = 1;
+    state.selectedTeils = new Set([1]);
+    stopSortAudio = () => {};
     nextQuestion = () => {};
+    startSession();
+    globalThis.initialPractice = state.queue[1];
+    state.mistakes = [{ ...initialPractice, missedCount: 1 }];
     finishRound();
     realUpdateStats();
   `);
@@ -211,8 +218,9 @@ test("Baustein mistake loop reinserts the full preview and excludes it from prog
   assert.equal(app.read("state.queue.length"), 2);
   assert.equal(app.read("state.queue[0].sectionMode"), "baustein-memory");
   assert.equal(app.read("state.queue[0].reviewRows.length"), 2);
-  assert.equal(app.read("state.queue[1].number"), 2);
-  assert.equal(app.read("els.progressText.textContent"), "0/1");
+  assert.equal(app.read("initialPractice.sectionMode"), "baustein-article");
+  assert.equal(app.read("state.queue[1].questions.length"), 2);
+  assert.equal(app.read("els.progressText.textContent"), "0/2");
 });
 
 test("Baustein choice shows the German gap and options without Chinese, then records a wrong selection", () => {

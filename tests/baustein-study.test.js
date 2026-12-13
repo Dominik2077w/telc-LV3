@@ -143,6 +143,22 @@ test("source-only letters and the truncated gap stay in preview without scored g
   assert.equal(queue.some(item => item.sectionMode === "corpus-card"), false);
 });
 
+test("whole-article batches cover every scored gap in its original text", () => {
+  const queue = Study.buildArticleQueue(sections());
+  const articles = queue.filter(item => item.sectionMode === "baustein-article");
+  assert.equal(articles.length, 19);
+  assert.equal(articles.reduce((total, article) => total + article.questions.length, 0), 433);
+  for (const article of articles) {
+    const position = queue.indexOf(article);
+    assert.equal(queue[position - 1].sectionMode, "baustein-memory");
+    assert.equal(queue[position - 1].teil, article.teil);
+    const markers = new Set([...article.article.matchAll(/\[(\d+)\]____/g)].map(match => Number(match[1])));
+    assert.deepEqual([...markers].filter(number => article.teil !== 21 || number !== 38),
+      article.questions.map(question => question.number));
+  }
+  assert.equal(queue.filter(item => item.teil === 18).length, 1);
+});
+
 test("Chinese highlight anchors cover every aligned sentence without changing its translation", () => {
   let highlighted = 0;
   for (const section of sections()) {

@@ -87,7 +87,7 @@ const datasets = {
     answerLabel: "答案",
     reviewGermanLabel: "解析",
     reviewChineseLabel: "说明",
-    idleText: "选择 Baustein 后，每篇先看答案句与中文，再逐空四选一，选择后立即核对。",
+    idleText: "每篇先预习答案句和中文，再点原文中的空格四选一。填完整篇后交卷，统一查看答案。",
   },
 };
 
@@ -480,7 +480,7 @@ function renderLevelChrome() {
   els.hv1ModeLabel.classList.toggle("hidden", state.level !== "hv1");
   els.hv3ModeLabel.classList.toggle("hidden", state.level !== "hv3");
   document.querySelector(".new-only").classList.toggle("hidden", state.level === "hv3");
-  document.querySelector("#questionOrderLabel").classList.toggle("hidden", ["lv1", "hv3"].includes(state.level) || state.level === "lv3" && els.lv3Mode.value !== "cards" || state.level === "hv1" && ["listen", "position"].includes(els.hv1Mode.value));
+  document.querySelector("#questionOrderLabel").classList.toggle("hidden", ["lv1", "hv3", "baustein"].includes(state.level) || state.level === "lv3" && els.lv3Mode.value !== "cards" || state.level === "hv1" && ["listen", "position"].includes(els.hv1Mode.value));
 }
 
 function getPracticeSections() {
@@ -568,10 +568,7 @@ function startSession() {
   } else if ((state.level === "lv2" && els.lv2Mode.value === "global-sort") || state.level === "lv2v2") {
     state.sessionSource = teilOrdered.map(buildLv2GlobalSortBatch);
   } else if (state.level === "baustein") {
-    state.sessionSource = BausteinStudy.buildRoundQueue(teilOrdered.map(section => ({
-      ...section,
-      questions: applyOrder(section.questions, els.questionOrder.value),
-    })));
+    state.sessionSource = BausteinStudy.buildArticleQueue(teilOrdered);
   } else if (state.level === "hv1" && ["listen", "position"].includes(els.hv1Mode.value)) {
     state.sessionSource = teilOrdered.flatMap(function (section) {
       if (!Hv1Order.canPractice(section.questions)) {
@@ -626,15 +623,6 @@ function buildHv2MistakeQueue(mistakes) {
   return Hv2Quiz.buildRoundQueue(sections, applyOrder(mistakes, els.questionOrder.value));
 }
 
-function buildBausteinMistakeQueue(mistakes) {
-  const sectionsByTeil = new Map(getPracticeSections().map(section => [String(section.teil), section]));
-  const sections = state.sessionSource
-    .filter(question => question.sectionMode === "baustein-memory")
-    .map(question => sectionsByTeil.get(String(question.teil)))
-    .filter(Boolean);
-  return BausteinStudy.buildRoundQueue(sections, applyOrder(mistakes, els.questionOrder.value));
-}
-
 function nextQuestion() {
   if (state.complete) return;
 
@@ -656,9 +644,9 @@ function finishRound() {
     state.round += 1;
     els.roundStrip.textContent = state.level === "hv3"
       ? `本轮 ${count} 项未掌握，下一轮先预习涉及文章，再练未掌握的题项。`
-      : state.level === "lv1" || state.current?.sectionMode === "lv3-table-quiz"
+      : ["lv1", "baustein"].includes(state.level) || state.current?.sectionMode === "lv3-table-quiz"
       ? `本轮错 ${count} 题，下一轮先预习对应文章，再重新练习本篇所有题项。`
-      : ["hv2", "baustein"].includes(state.level)
+      : state.level === "hv2"
       ? `本轮错 ${count} 题，下一轮先复习对应 Teil，再重复错题。`
       : `本轮错 ${count} 题，下一轮只重复错题。`;
     if (state.level === "hv2") {
@@ -666,7 +654,8 @@ function finishRound() {
       return;
     }
     if (state.level === "baustein") {
-      startRound(buildBausteinMistakeQueue(state.mistakes));
+      const missedTeils = new Set(state.mistakes.map(article => article.teil));
+      startRound(state.sessionSource.filter(item => missedTeils.has(item.teil)));
       return;
     }
     startRound(applyOrder(state.mistakes, els.questionOrder.value));
@@ -743,7 +732,6 @@ function showFront(question) {
   }
   if (question.sectionMode === "baustein-article") {
     renderBausteinArticle(question);
-    updateStats();
     return;
   }
 
@@ -928,7 +916,6 @@ function showFront(question) {
 
 function renderParagraphPanel(question) {
   els.paragraphPanel.innerHTML = "";
-  els.paragraphPanel.classList.remove("is-reviewed");
   els.paragraphPanel.classList.remove("baustein-panel");
 
   if (question.bausteinStudy) {
@@ -978,205 +965,189 @@ function renderParagraphPanel(question) {
 }
 
 function renderBausteinArticle(section) {
-  els.paragraphPanel.classList.remove("is-reviewed");
   els.questionCard.classList.remove("hidden");
   els.sortModeView.classList.add("hidden");
   els.audioPanel.classList.add("hidden");
   els.frontFace.classList.remove("hidden");
   els.backFace.classList.add("hidden");
-  els.sessionMode.textContent = "Baustein · 完整文章";
+  els.sessionMode.textContent = "Baustein · 整篇填空";
   els.sessionTitle.textContent = `Teil ${section.teil}: ${section.title}`;
   els.teilBadge.textContent = `Teil ${section.teil}`;
   els.questionBadge.textContent = `${section.questions.length} Lücken`;
   els.promptLabel.textContent = "Artikel";
   els.germanQuestion.textContent = section.title;
+  els.germanQuestion.classList.remove("field-question");
   els.germanQuestion.classList.add("baustein-title");
   els.paragraphPanel.classList.remove("hidden");
   els.paragraphPanel.classList.add("baustein-panel");
-  els.paragraphPanel.innerHTML = "";
   els.answerGrid.innerHTML = "";
-  els.answerGrid.dataset.count = "1";
-  els.roundStrip.textContent = "先逐空选择 a/b/c/d，全部选完后统一核对。";
+  els.roundStrip.textContent = "点击文中的空格选择填法，填完后交卷。";
 
+  const questions = new Map(section.questions.map(question => {
+    const gap = { ...question };
+    BausteinQuiz.prepareQuestion(gap);
+    return [String(gap.number), gap];
+  }));
+  const selections = new Map();
   const article = document.createElement("div");
   article.className = "baustein-article";
   article.lang = "de";
-  article.innerHTML = formatBausteinArticle(section.article || "");
-  article.addEventListener("click", (event) => {
-    const blank = event.target.closest(".baustein-blank");
-    if (!blank || els.paragraphPanel.classList.contains("is-reviewed")) return;
-    const rowIndex = getBausteinRows().findIndex((row) => row.dataset.number === blank.dataset.number);
-    setBausteinFocus(rowIndex);
-    const panel = els.paragraphPanel.querySelector(".baustein-floating-panel");
-    panel?.classList.remove("is-collapsed");
-    const toggle = panel?.querySelector('[data-action="toggle-panel"]');
-    if (toggle) {
-      toggle.textContent = "收起选项";
-      toggle.setAttribute("aria-expanded", "true");
-    }
-  });
-  els.paragraphPanel.append(article);
-
-  const floatingPanel = document.createElement("aside");
-  floatingPanel.className = "baustein-floating-panel";
-  floatingPanel.setAttribute("aria-live", "polite");
-  els.paragraphPanel.append(floatingPanel);
-
-  const optionList = document.createElement("div");
-  optionList.className = "baustein-options";
-  for (const question of section.questions) {
-    optionList.append(createBausteinQuestionNode(question));
-  }
-  els.paragraphPanel.append(optionList);
+  article.innerHTML = formatBausteinArticle(section.article, questions);
+  const blanks = [...article.querySelectorAll(".baustein-blank[data-number]")];
 
   const actions = document.createElement("div");
   actions.className = "baustein-actions";
-
-  const result = document.createElement("div");
-  result.className = "baustein-result";
-  result.setAttribute("aria-live", "polite");
-
+  const progress = document.createElement("span");
+  progress.setAttribute("role", "status");
   const submit = document.createElement("button");
   submit.type = "button";
   submit.className = "primary-button";
-  submit.textContent = "统一核对答案";
-  submit.addEventListener("click", () => submitBausteinArticle(section));
+  submit.textContent = "交卷";
+  actions.append(progress, submit);
 
-  actions.append(submit, result);
-  els.answerGrid.append(actions);
-  setBausteinFocus(0);
-}
+  function updateCompletion() {
+    progress.textContent = `已填 ${selections.size} / ${questions.size} 空`;
+    submit.disabled = selections.size !== questions.size;
+  }
+  updateCompletion();
 
-function createBausteinQuestionNode(question) {
-  const row = document.createElement("section");
-  row.className = "baustein-question";
-  row.dataset.number = question.number;
-  row.dataset.answer = question.answer;
-  row.addEventListener("click", (event) => {
-    if (!event.target.closest(".baustein-option")) setBausteinFocus(getBausteinRowIndex(row));
+  const drawer = document.createElement("dialog");
+  drawer.id = "bausteinChoices";
+  drawer.className = "baustein-drawer";
+  drawer.setAttribute("aria-labelledby", "bausteinChoiceTitle");
+  drawer.innerHTML = '<header class="baustein-drawer-head"><h3 id="bausteinChoiceTitle"></h3>' +
+    '<button type="button" class="ghost-button">关闭</button></header><div class="baustein-drawer-options"></div>';
+  const drawerHeading = drawer.querySelector("h3");
+  const options = drawer.querySelector(".baustein-drawer-options");
+  drawer.querySelector("button").addEventListener("click", () => drawer.close());
+  drawer.addEventListener("click", event => {
+    if (event.target === drawer && event.clientX < drawer.getBoundingClientRect().left) drawer.close();
+  });
+  let activeBlank;
+  drawer.addEventListener("close", () => {
+    if (activeBlank?.isConnected && !drawer.open) activeBlank.focus({ preventScroll: true });
   });
 
-  const header = document.createElement("div");
-  header.className = "baustein-question-head";
-  header.innerHTML = `<strong>${escapeHtml(question.number)}</strong><span></span>`;
-  row.append(header);
-
-  const options = document.createElement("div");
-  options.className = "baustein-option-grid";
-  for (const option of question.options || []) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "baustein-option";
-    button.dataset.choice = option.value;
-    button.textContent = option.label;
-    button.title = option.shortcut || option.value;
-    button.addEventListener("click", () => selectBausteinOption(row, button));
-    options.append(button);
-  }
-  row.append(options);
-  return row;
-}
-
-function selectBausteinOption(row, button) {
-  if (row.classList.contains("checked")) return;
-  for (const option of row.querySelectorAll(".baustein-option")) {
-    option.classList.toggle("selected", option === button);
-  }
-  row.dataset.selected = button.dataset.choice;
-  updateBausteinBlank(row);
-  setBausteinFocus(getBausteinRowIndex(row) + 1, { preferUnanswered: true });
-}
-
-function setBausteinFocus(index, options = {}) {
-  if (els.paragraphPanel.classList.contains("is-reviewed")) return;
-  const rows = getBausteinRows();
-  if (!rows.length) return;
-
-  let nextIndex = Math.max(0, Math.min(index, rows.length - 1));
-  if (options.preferUnanswered) {
-    const unansweredIndex = rows.findIndex((row, rowIndex) => rowIndex >= nextIndex && !row.dataset.selected);
-    nextIndex = unansweredIndex === -1 ? rows.length - 1 : unansweredIndex;
-  }
-
-  for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
-    rows[rowIndex].classList.toggle("current", rowIndex === nextIndex);
-  }
-
-  for (const blank of els.paragraphPanel.querySelectorAll(".baustein-blank")) {
-    blank.classList.toggle("current", Number(blank.dataset.number) === Number(rows[nextIndex].dataset.number));
-  }
-
-  renderBausteinFloatingPanel(rows[nextIndex], nextIndex, rows.length);
-  if (mobileLayout.matches) {
-    const blank = els.paragraphPanel.querySelector(".baustein-blank.current");
-    blank?.scrollIntoView({ block: "center", behavior: "instant" });
-  }
-}
-
-function renderBausteinFloatingPanel(row, index, total) {
-  const panel = els.paragraphPanel.querySelector(".baustein-floating-panel");
-  if (!panel || !row) return;
-
-  const number = row.dataset.number;
-  const selected = row.dataset.selected || "";
-  const optionButtons = [...row.querySelectorAll(".baustein-option")];
-  const optionHtml = optionButtons
-    .map((button, optionIndex) => {
-      const choice = button.dataset.choice || "";
-      const classes = ["baustein-float-option"];
-      if (choice === selected) classes.push("selected");
-      return (
-        '<button type="button" class="' +
-        classes.join(" ") +
-        '" data-choice="' +
-        escapeHtml(choice) +
-        '"><kbd>' +
-        (optionIndex + 1) +
-        "</kbd><span>" +
-        escapeHtml(button.textContent || "") +
-        "</span></button>"
-      );
-    })
-    .join("");
-
-  panel.innerHTML =
-    '<div class="baustein-float-head"><span>当前空格</span><strong>' +
-    escapeHtml(number) +
-    '</strong><em>' +
-    (index + 1) +
-    " / " +
-    total +
-    '</em><button type="button" class="ghost-button baustein-panel-toggle" data-action="toggle-panel" aria-expanded="' +
-    !panel.classList.contains("is-collapsed") + '">' + (panel.classList.contains("is-collapsed") ? "展开选项" : "收起选项") +
-    '</button></div><div class="baustein-float-options">' +
-    optionHtml +
-    '</div><div class="baustein-float-actions">' +
-    '<button type="button" class="baustein-float-action" data-action="back">回退</button>' +
-    '<button type="button" class="baustein-float-action primary" data-action="next">下一个</button>' +
-    '<button type="button" class="baustein-float-action primary" data-action="submit">核对整篇</button>' +
-    '</div><p>点击选项直接选择；Enter 或“下一个”推进，Delete / Backspace 或“回退”退回。</p>';
-
-  for (const button of panel.querySelectorAll(".baustein-float-option")) {
-    button.addEventListener("click", () => {
-      const sourceButton = row.querySelector(`.baustein-option[data-choice="${cssEscape(button.dataset.choice)}"]`);
-      if (sourceButton) selectBausteinOption(row, sourceButton);
+  for (const blank of blanks) {
+    const number = blank.dataset.number;
+    const question = questions.get(number);
+    blank.addEventListener("click", () => {
+      activeBlank = blank;
+      drawerHeading.textContent = `第 ${number} 空`;
+      options.replaceChildren();
+      for (const option of question.options) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "baustein-drawer-option";
+        button.setAttribute("aria-pressed", String(selections.get(number) === option.value));
+        button.setAttribute("aria-keyshortcuts", option.shortcut.replace(" / ", " "));
+        const key = document.createElement("kbd");
+        key.textContent = option.value;
+        const text = document.createElement("span");
+        text.lang = "de";
+        text.textContent = option.text;
+        button.append(key, text);
+        button.addEventListener("click", () => {
+          selections.set(number, option.value);
+          blank.textContent = option.text;
+          blank.classList.add("answered");
+          blank.setAttribute("aria-label", `第 ${number} 空，已选 ${option.text}，点击修改`);
+          updateCompletion();
+          drawer.close();
+        });
+        options.append(button);
+      }
+      drawer.showModal();
+      (options.querySelector('[aria-pressed="true"]') || options.firstElementChild).focus({ preventScroll: true });
     });
   }
 
-  const backButton = panel.querySelector('[data-action="back"]');
-  const nextButton = panel.querySelector('[data-action="next"]');
-  if (backButton) backButton.addEventListener("click", stepBackBausteinSelection);
-  if (nextButton) nextButton.addEventListener("click", moveBausteinFocusForward);
-  panel.querySelector('[data-action="submit"]').addEventListener("click", () => submitBausteinArticle(state.current));
-  panel.querySelector('[data-action="toggle-panel"]').addEventListener("click", (event) => {
-    const collapsed = panel.classList.toggle("is-collapsed");
-    event.currentTarget.textContent = collapsed ? "展开选项" : "收起选项";
-    event.currentTarget.setAttribute("aria-expanded", String(!collapsed));
+  submit.addEventListener("click", () => {
+    if (selections.size !== questions.size) return;
+    let correctCount = 0;
+    const review = document.createElement("div");
+    review.className = "baustein-review-list";
+    for (const blank of blanks) {
+      const question = questions.get(blank.dataset.number);
+      const selected = selections.get(blank.dataset.number);
+      if (selected === question.answer) correctCount += 1;
+      review.append(renderBausteinArticleReview(blank, question, selected));
+    }
+
+    const missedCount = questions.size - correctCount;
+    state.answeredInRound += questions.size;
+    state.roundMistakes += missedCount;
+    if (missedCount) state.mistakes.push({ ...section, missedCount });
+    progress.textContent = `本篇答对 ${correctCount} / ${questions.size} 空`;
+    progress.className = missedCount ? "baustein-result wrong" : "baustein-result";
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "primary-button";
+    next.textContent = state.currentIndex >= state.queue.length ? "完成本轮" : "下一篇";
+    next.addEventListener("click", nextQuestion);
+    submit.replaceWith(next);
+    drawer.remove();
+    els.paragraphPanel.append(review);
+    els.roundStrip.textContent = "文中已标出对错。点击任一填法可查看该空的答案和解析。";
+    next.focus({ preventScroll: true });
+    updateStats();
   });
+
+  els.paragraphPanel.replaceChildren(article, actions, drawer);
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function renderBausteinArticleReview(blank, question, selected) {
+  const isCorrect = selected === question.answer;
+  const status = isCorrect ? "正确" : "错误";
+  const correct = question.options.find(option => option.value === question.answer);
+  const chosen = question.options.find(option => option.value === selected);
+  const details = document.createElement("details");
+  details.className = "baustein-review-item";
+  const summary = document.createElement("summary");
+  summary.textContent = `第 ${question.number} 空 · ${status} · 正确选项 ${correct.value} ${correct.text}` +
+    (isCorrect ? "" : ` · 你选了 ${chosen.value} ${chosen.text}`);
+  const body = document.createElement("div");
+  body.className = "baustein-review-content";
+  details.append(summary, body);
+  details.addEventListener("toggle", () => {
+    if (!details.open || body.hasChildNodes()) return;
+    const sentence = document.createElement("p");
+    sentence.lang = "de";
+    renderBausteinSentence(sentence, { ...question.bausteinStudy, answer: correct.text });
+    const translation = document.createElement("p");
+    renderHighlightedText(translation, getReviewChinese(question), question.bausteinStudy.chineseAnswerRanges);
+    const explanation = document.createElement("section");
+    explanation.className = "baustein-explanation";
+    renderBausteinExplanation(question, explanation);
+    body.append(sentence, translation, explanation);
+  });
+
+  const answer = document.createElement("button");
+  answer.type = "button";
+  answer.className = `baustein-blank ${isCorrect ? "correct" : "wrong"}`;
+  answer.textContent = `${isCorrect ? "✓" : "✗"} ${correct.text}`;
+  answer.setAttribute("aria-label", `第 ${question.number} 空，${status}，正确填法 ${correct.text}。查看解析`);
+  answer.addEventListener("click", () => {
+    details.open = true;
+    summary.focus();
+  });
+  blank.replaceWith(answer);
+  return details;
 }
 
 function handleBausteinKeyboard(event) {
   if (!state.current) return false;
+  if (state.current.sectionMode === "baustein-article") {
+    const drawer = els.paragraphPanel.querySelector(".baustein-drawer[open]");
+    const key = event.key.toUpperCase();
+    const index = /^[A-D]$/.test(key) ? "ABCD".indexOf(key) : ["4", "5", "1", "2"].indexOf(key);
+    if (drawer && index !== -1) {
+      event.preventDefault();
+      drawer.querySelectorAll(".baustein-drawer-option")[index].click();
+    }
+    return true;
+  }
   if (state.level === "baustein" && isFlashcard(state.current)) {
     const showingFront = els.backFace.classList.contains("hidden");
     if (showingFront && event.key === "1") {
@@ -1190,178 +1161,8 @@ function handleBausteinKeyboard(event) {
       else nextQuestion();
       return true;
     }
-    return false;
   }
-  if (state.current.sectionMode !== "baustein-article") return false;
-  if (els.paragraphPanel.classList.contains("is-reviewed") || isNativeButtonKey(event)) return false;
-  if (!els.backFace.classList.contains("hidden")) return false;
-
-  if (["4", "5", "1", "2"].includes(event.key)) {
-    const row = getCurrentBausteinRow();
-    if (!row || row.classList.contains("checked")) return true;
-    const option = row.querySelectorAll(".baustein-option")[["4", "5", "1", "2"].indexOf(event.key)];
-    if (option) {
-      event.preventDefault();
-      selectBausteinOption(row, option);
-    }
-    return true;
-  }
-
-  if (event.key === "Backspace" || event.key === "Delete") {
-    event.preventDefault();
-    stepBackBausteinSelection();
-    return true;
-  }
-
-  if (event.key === "Enter") {
-    event.preventDefault();
-    moveBausteinFocusForward();
-    return true;
-  }
-
   return false;
-}
-
-function moveBausteinFocusForward() {
-  const rows = getBausteinRows();
-  if (!rows.length) return;
-
-  const currentIndex = Math.max(0, getBausteinRowIndex(getCurrentBausteinRow()));
-  const nextUnansweredIndex = rows.findIndex((row, rowIndex) => rowIndex > currentIndex && !row.dataset.selected);
-  const nextIndex = nextUnansweredIndex === -1 ? Math.min(currentIndex + 1, rows.length - 1) : nextUnansweredIndex;
-  setBausteinFocus(nextIndex);
-}
-
-function stepBackBausteinSelection() {
-  const rows = getBausteinRows();
-  if (!rows.length) return;
-
-  const currentIndex = Math.max(0, getBausteinRowIndex(getCurrentBausteinRow()));
-  const currentRow = rows[currentIndex];
-  const targetIndex = currentRow?.dataset.selected || currentIndex === 0 ? currentIndex : currentIndex - 1;
-  const targetRow = rows[targetIndex];
-  if (!targetRow || targetRow.classList.contains("checked")) return;
-
-  clearBausteinSelection(targetRow);
-  setBausteinFocus(targetIndex);
-}
-
-function clearBausteinSelection(row) {
-  delete row.dataset.selected;
-  for (const option of row.querySelectorAll(".baustein-option")) {
-    option.classList.remove("selected");
-  }
-  updateBausteinBlank(row);
-}
-
-function updateBausteinBlank(row) {
-  const blank = els.paragraphPanel.querySelector(
-    `.baustein-blank[data-number="${cssEscape(row.dataset.number)}"]`
-  );
-  if (!blank) return;
-
-  const selected = row.dataset.selected || "";
-  const selectedOption = selected ? row.querySelector(`.baustein-option[data-choice="${cssEscape(selected)}"]`) : null;
-  blank.classList.toggle("answered", Boolean(selected));
-  blank.classList.remove("correct", "wrong");
-  blank.textContent = selected
-    ? `${row.dataset.number} ${selectedOption?.textContent || selected.toLowerCase()}`
-    : `${row.dataset.number} ___`;
-  blank.title = selectedOption ? selectedOption.textContent || "" : "";
-}
-
-function updateBausteinBlankAfterSubmit(row, question, isCorrect) {
-  const blank = els.paragraphPanel.querySelector(
-    `.baustein-blank[data-number="${cssEscape(row.dataset.number)}"]`
-  );
-  if (!blank) return;
-
-  const answer = row.dataset.answer || "";
-  const correctOption = answer ? row.querySelector(`.baustein-option[data-choice="${cssEscape(answer)}"]`) : null;
-  const answerText = correctOption?.textContent || question?.answerText || answer;
-  blank.disabled = true;
-  blank.classList.remove("current");
-  blank.classList.add("answered");
-  blank.classList.toggle("correct", isCorrect);
-  blank.classList.toggle("wrong", !isCorrect);
-  blank.textContent = `${row.dataset.number} ${answerText}`;
-  blank.title = isCorrect ? "Richtig" : `已覆盖为正确答案：${answerText}`;
-}
-
-function getBausteinRows() {
-  return [...els.paragraphPanel.querySelectorAll(".baustein-question")];
-}
-
-function getCurrentBausteinRow() {
-  return els.paragraphPanel.querySelector(".baustein-question.current") || getBausteinRows()[0] || null;
-}
-
-function getBausteinRowIndex(row) {
-  return getBausteinRows().indexOf(row);
-}
-
-function submitBausteinArticle(section) {
-  if (els.paragraphPanel.classList.contains("is-reviewed")) return;
-  els.paragraphPanel.classList.add("is-reviewed");
-  els.paragraphPanel.querySelector(".baustein-floating-panel")?.remove();
-  const rows = [...els.paragraphPanel.querySelectorAll(".baustein-question")];
-  let correctCount = 0;
-  let unansweredCount = 0;
-
-  for (const row of rows) {
-    const selected = row.dataset.selected || "";
-    const answer = row.dataset.answer || "";
-    const isCorrect = selected === answer;
-    if (!selected) unansweredCount += 1;
-    if (isCorrect) correctCount += 1;
-
-    row.classList.add("checked");
-    row.classList.toggle("correct", isCorrect);
-    row.classList.toggle("wrong", !isCorrect);
-    const question = section.questions.find((item) => String(item.number) === row.dataset.number);
-    const status = row.querySelector(".baustein-question-head span");
-    status.textContent = isCorrect
-      ? "Richtig"
-      : `答案 ${answer}${question?.answerText ? " · " + question.answerText : ""}`;
-
-    for (const option of row.querySelectorAll(".baustein-option")) {
-      option.disabled = true;
-      option.classList.toggle("correct-answer", option.dataset.choice === answer);
-      option.classList.toggle("wrong-answer", option.dataset.choice === selected && !isCorrect);
-    }
-    updateBausteinBlankAfterSubmit(row, question, isCorrect);
-
-    if (question?.knowledgePoint) {
-      const note = document.createElement("p");
-      note.className = "baustein-note";
-      note.textContent = question.knowledgePoint;
-      row.append(note);
-    }
-  }
-
-  state.answeredInRound += 1;
-  const hasMistake = correctCount !== rows.length;
-  if (hasMistake) {
-    state.roundMistakes += 1;
-    state.mistakes.push(section);
-  }
-
-  const result = els.answerGrid.querySelector(".baustein-result");
-  result.textContent =
-    unansweredCount > 0
-      ? `已核对：${correctCount}/${rows.length} 正确，${unansweredCount} 个空未选择。`
-      : `已核对：${correctCount}/${rows.length} 正确。`;
-  result.classList.toggle("wrong", hasMistake);
-
-  const submit = els.answerGrid.querySelector(".baustein-actions .primary-button");
-  const nextButton = submit.cloneNode(true);
-  nextButton.textContent = state.currentIndex >= state.queue.length ? "完成本轮" : "下一篇";
-  nextButton.addEventListener("click", nextQuestion);
-  submit.replaceWith(nextButton);
-  els.roundStrip.textContent =
-    els.roundMode.value === "mistakes" ? "有错的文章会进入下一轮。" : "当前是单轮练习。";
-  updateStats();
-  if (mobileLayout.matches) els.answerGrid.scrollIntoView({ block: "center", behavior: "instant" });
 }
 
 function renderAudioPlayer(question) {
@@ -1751,7 +1552,7 @@ function updateStats() {
     if (question.sectionMode === "hv3-outline-quiz") return total + Hv3Quiz.practiceRows(question).length;
     if (question.sectionMode === "lv3-table-quiz") return total + Lv3TableQuiz.scoredCount(question.questions);
     if (question.level === "lv3" && !Lv3TableQuiz.isScored(question)) return total;
-    if (["hv1-audio-quiz", "lv1-position-quiz"].includes(question.sectionMode)) {
+    if (["hv1-audio-quiz", "lv1-position-quiz", "baustein-article"].includes(question.sectionMode)) {
       return total + question.questions.length;
     }
     return total + 1;
@@ -1767,7 +1568,7 @@ function countMistakeQuestions(mistakes) {
     if (question.sectionMode === "hv3-outline-quiz") return total + Hv3Quiz.practiceRows(question).length;
     if (question.sectionMode === "lv3-table-quiz") return total + (question.missedCount || Lv3TableQuiz.scoredCount(question.questions));
     if (question.level === "lv3" && !Lv3TableQuiz.isScored(question)) return total;
-    if (["hv1-audio-quiz", "lv1-position-quiz"].includes(question.sectionMode)) {
+    if (["hv1-audio-quiz", "lv1-position-quiz", "baustein-article"].includes(question.sectionMode)) {
       return total + (question.missedCount || question.questions.length);
     }
     return total + 1;
@@ -2229,9 +2030,8 @@ function submitLv3TableStep() {
   scrollMobilePracticeTop();
 }
 
-function renderBausteinExplanation(question) {
+function renderBausteinExplanation(question, panel = els.bausteinExplanation) {
   const explanation = BausteinGrammar.explain(question);
-  const panel = els.bausteinExplanation;
   panel.innerHTML = "";
   panel.classList.remove("hidden");
   const heading = document.createElement("h3");
@@ -3832,9 +3632,11 @@ function formatFields(fields) {
     .join("\n");
 }
 
-function formatBausteinArticle(article) {
+function formatBausteinArticle(article, questions) {
   const html = escapeHtml(article)
-    .replace(/\[(\d+)\]____/g, '<button type="button" class="baustein-blank" data-number="$1" aria-label="空格 $1">$1 ___</button>')
+    .replace(/\[(\d+)\]____/g, (_, number) => questions.has(number)
+      ? `<button type="button" class="baustein-blank" data-number="${number}" aria-label="第 ${number} 空，选择填法" aria-haspopup="dialog" aria-controls="bausteinChoices">${number} ___</button>`
+      : `<span class="baustein-blank reference" title="本轮不作答">${number} ___</span>`)
     .replace(/\n{2,}/g, "</p><p>")
     .replace(/\n/g, "<br>");
   return `<p>${html}</p>`;

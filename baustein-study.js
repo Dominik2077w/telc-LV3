@@ -248,7 +248,21 @@
     });
   }
 
-  const api = { buildReviewRows, buildRoundQueue, buildSentence, sentenceChinese, highlightParts };
+  function buildArticleQueue(sections) {
+    return sections.flatMap(section => {
+      const [memory, ...questions] = buildRoundQueue([section]);
+      if (!memory) return [];
+      if (!questions.length) return [memory];
+      return [memory, {
+        ...section,
+        id: `baustein-article-${section.teil}`,
+        sectionMode: "baustein-article",
+        questions,
+      }];
+    });
+  }
+
+  const api = { buildReviewRows, buildRoundQueue, buildArticleQueue, buildSentence, sentenceChinese, highlightParts };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.BausteinStudy = api;
 })(typeof window !== "undefined" ? window : globalThis);
